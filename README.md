@@ -53,6 +53,29 @@ para `cover` e `lock`:
 | `unavailable` | `unavailable` ou entidade que não existe |
 | `unknown` | `unknown`, vazio, ou **qualquer estado fora das listas** |
 
+## Identidade no editor
+
+Na lista de elementos do editor visual do `picture-elements`, este elemento
+aparece como **Porta / Janela** — e não mais como `custom:mw-door-window-element` /
+`Unknown type`. A segunda linha é o `title:` da config; sem título, o
+`friendly_name` da entidade:
+
+```yaml
+type: custom:mw-door-window-element
+entity: light.exemplo
+title: 🏠 Luz da cozinha      # só o editor lê; não vira tooltip nem desenho
+```
+
+O `title:` é opcional e não muda nada na planta — quem faz o tooltip continua
+sendo `name:`. O mesmo nome aparece no cabeçalho do sub-editor
+(“Editor de elemento Porta / Janela”).
+
+Detalhe técnico: o HA não tem registro público para elementos de
+picture-elements (só para card, badge e feature), então o nome vem do bloco
+compartilhado `mw-element-identity v1`, que responde à chave de tradução do
+tipo. Se um dia o HA mudar isso, o elemento volta a mostrar o tipo cru e
+**nada mais muda** — não é caminho de render.
+
 ## Opções
 
 ### Entidade

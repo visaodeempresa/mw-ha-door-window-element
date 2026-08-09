@@ -238,5 +238,38 @@ edObj.setConfig({
 check("ação em objeto vira string no formulário", edObj._form.data.tap_action === "navigate",
   JSON.stringify(edObj._form.data.tap_action));
 
+console.log("identidade no editor:");
+/* A lista do editor do picture-elements desenha cada linha com
+ *   localize("…element_types.${type}") || type      → primeira linha
+ *   _getSecondaryDescription(element)                → segunda linha
+ * O bloco mw-element-identity v1 responde à primeira; a segunda vem do
+ * `title:` da config. Aqui conferimos o que dá para conferir sem browser.
+ */
+const MW_PREFIX = "ui.panel.lovelace.editor.card.picture-elements.element_types.";
+const MW_TYPE = "custom:mw-door-window-element";
+check("elemento registrado no window.mwPictureElements",
+  (global.window.mwPictureElements || []).some(
+    (e) => e.type === MW_TYPE && e.name === "Porta / Janela"),
+  JSON.stringify(global.window.mwPictureElements));
+
+const hassId = { states: {}, localize: (k) => (k === "ui.common.delete" ? "Excluir" : "") };
+new reg["mw-door-window-element"]().hass = hassId;      // é o `set hass` que instala o embrulho
+check("a lista mostra o nome amigável em vez do tipo cru",
+  (hassId.localize(MW_PREFIX + MW_TYPE) || MW_TYPE) === "Porta / Janela",
+  hassId.localize(MW_PREFIX + MW_TYPE));
+check("tipo de terceiro continua cru",
+  (hassId.localize(MW_PREFIX + "custom:outra-coisa") || "custom:outra-coisa")
+  === "custom:outra-coisa");
+check("chave de fora do prefixo passa intacta",
+  hassId.localize("ui.common.delete") === "Excluir");
+
+const mwSrc = require("fs").readFileSync(
+  require("path").join(__dirname, "..", "dist", "mw-door-window-element.js"), "utf8");
+check("campo de título no schema do editor",
+  mwSrc.split("MW_TITLE_FIELD").length - 1 >= 2,
+  "MW_TITLE_FIELD tem de ser usado no SCHEMA, não só definido");
+check("rótulo do título nos LABELS",
+  mwSrc.split("MW_TITLE_LABEL").length - 1 >= 2);
+
 console.log(fails ? `\n${fails} verificação(ões) falharam` : "\ntudo ok");
 process.exit(fails ? 1 : 0);
