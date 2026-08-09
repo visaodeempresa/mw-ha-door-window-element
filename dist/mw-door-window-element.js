@@ -5,17 +5,142 @@
  * Substitui o bloco de 4 `conditional` + 4 `custom:button-card` por um
  * elemento só, sem perder nada do visual.
  * JS puro, arquivo único, sem build.
+ *
+ * v0.3 — identidade no editor: a lista do picture-elements deixa de mostrar
+ *   "custom:mw-door-window-element / Unknown type" e passa a mostrar
+ *   "Porta / Janela" com o `title:` (ou o friendly_name) embaixo. Bloco
+ *   compartilhado mw-element-identity v1 — fonte em IA/lib/.
+ *
  * Repo: https://github.com/visaodeempresa/mw-ha-door-window-element
  * Releases automáticas: push na main → bump semântico → tag → HACS.
  */
 (() => {
   "use strict";
 
+  /* ------------------------------------------ identidade no editor */
+  // >>> mw-element-identity v1 — fonte canônica: /Volumes/SSD-T1-01/CLAUDE-SSD/IA/lib/mw-element-identity/mw-element-identity.js
+  // Identidade dos elementos MW na lista do editor do picture-elements.
+  // Detalhes e justificativa: IA/knowledge/ha-picture-elements-editor.md.
+  const MW_ID_PREFIX = "ui.panel.lovelace.editor.card.picture-elements.element_types.";
+  const MW_ID_ROW = "hui-picture-elements-card-row-editor";
+
+  // registro no padrão do window.customCards, só que para elementos
+  const MW_WIN = (() => {
+    const w = typeof window !== "undefined" ? window : globalThis;
+    if (!w.mwPictureElements) w.mwPictureElements = [];
+    if (!w.__mwElementIdentity) w.__mwElementIdentity = { wrap: null };
+    return w;
+  })();
+
+  const mwEntry = (type) =>
+    MW_WIN.mwPictureElements.find((e) => e && e.type === type) || null;
+
+  // Linha 1 — embrulha o localize do hass para responder à chave do nosso tipo.
+  // Só intercepta chaves do prefixo acima; qualquer outra vai inteira ao HA.
+  const mwElementIdentity = (hass) => {
+    try {
+      const st = MW_WIN.__mwElementIdentity;
+      if (!hass || typeof hass.localize !== "function") return;
+      if (hass.localize === st.wrap) return;          // já é o nosso
+      const orig = hass.localize;
+      const wrap = function (key) {
+        if (typeof key === "string" && key.indexOf(MW_ID_PREFIX) === 0) {
+          const hit = mwEntry(key.slice(MW_ID_PREFIX.length));
+          if (hit && hit.name) return hit.name;
+        }
+        return orig.apply(this, arguments);
+      };
+      hass.localize = wrap;
+      if (hass.localize !== wrap) return;             // objeto congelado
+      st.wrap = wrap;
+      mwRefreshRows();
+    } catch (e) { /* editor bonito não vale um erro em tela */ }
+  };
+
+  // Linha 2 — o `title` da config já resolve nativamente; isto só acrescenta
+  // uma reserva boa (nome amigável da entidade) quando não há título.
+  // Se o HA renomear o método interno, sai de cena sem barulho.
+  let mwSecondaryAsked = false;
+  const mwPatchSecondary = () => {
+    try {
+      if (mwSecondaryAsked) return;
+      if (typeof customElements === "undefined") return;
+      if (typeof customElements.whenDefined !== "function") return;
+      mwSecondaryAsked = true;
+      customElements.whenDefined(MW_ID_ROW).then(() => {
+        const cls = customElements.get(MW_ID_ROW);
+        const proto = cls && cls.prototype;
+        if (!proto || proto.__mwSecondary) return;
+        const orig = proto._getSecondaryDescription;
+        if (typeof orig !== "function") return;
+        proto._getSecondaryDescription = function (element) {
+          try {
+            const el = element || {};
+            const hit = mwEntry(el.type);
+            if (hit) {
+              if (el.title) return el.title;
+              const st = el.entity && this.hass && this.hass.states[el.entity];
+              return (st && st.attributes && st.attributes.friendly_name)
+                || el.entity || hit.description || hit.name || "";
+            }
+          } catch (e) { /* cai no original */ }
+          return orig.apply(this, arguments);
+        };
+        proto.__mwSecondary = true;
+      }).catch(() => {});
+    } catch (e) { /* idem */ }
+  };
+
+  // A lista já desenhada não sabe que ganhou nome — pede redesenho. Só custa
+  // varredura quando o editor do picture-elements chegou a ser carregado.
+  const mwRefreshRows = () => {
+    try {
+      if (typeof customElements === "undefined" || !customElements.get(MW_ID_ROW)) return;
+      if (typeof document === "undefined" || !document.body) return;
+      setTimeout(() => {
+        const seen = new Set();
+        const walk = (root, depth) => {
+          if (!root || depth > 14) return;
+          let nodes;
+          try { nodes = root.querySelectorAll("*"); } catch (e) { return; }
+          for (const n of nodes) {
+            if (n.localName === MW_ID_ROW && typeof n.requestUpdate === "function") {
+              n.requestUpdate();
+            }
+            const sr = n.shadowRoot;
+            if (sr && !seen.has(sr)) { seen.add(sr); walk(sr, depth + 1); }
+          }
+        };
+        try { walk(document.body, 0); } catch (e) { /* nada */ }
+      }, 0);
+    } catch (e) { /* nada */ }
+  };
+
+  const mwRegisterElement = (entry) => {
+    if (!entry || !entry.type) return;
+    const list = MW_WIN.mwPictureElements;
+    const i = list.findIndex((e) => e && e.type === entry.type);
+    if (i < 0) list.push(entry); else list[i] = entry;
+    mwPatchSecondary();
+    // o hass já existe quando o recurso do dashboard carrega; pegar agora faz
+    // a primeira abertura do editor já sair com o nome certo
+    try {
+      const root = document.querySelector && document.querySelector("home-assistant");
+      if (root && root.hass) mwElementIdentity(root.hass);
+    } catch (e) { /* nada */ }
+  };
+
+  // Campo do editor: é o `title` que o HA lê na segunda linha da lista.
+  const MW_TITLE_LABEL = "Título (lista do editor)";
+  const MW_TITLE_FIELD = { name: "title", selector: { text: {} } };
+  // <<< mw-element-identity v1
+
   const DEFAULTS = {
     // --- entidade ---
     device: "",                // só o editor usa: filtra a lista de entidades
     entity: "",
     name: "",                  // tooltip; vazio = friendly_name da entidade
+    title: "",                 // rótulo na lista do editor; não aparece na planta
     invert: false,             // sensor invertido (on = fechada)
 
     // --- geometria (opcional: dá para posicionar pelo `style:` do
@@ -218,6 +343,7 @@
     }
 
     set hass(hass) {
+      mwElementIdentity(hass);
       this._hass = hass;
       this._render();
     }
@@ -326,6 +452,7 @@ ${icon ? `<ha-icon class="ico" icon="${esc(icon)}"></ha-icon>` : ""}`;
     device: "Dispositivo (filtra a lista abaixo)",
     entity: "Entidade (porta, janela, cover ou fechadura)",
     name: "Nome (tooltip; vazio = nome da entidade)",
+    title: MW_TITLE_LABEL,
     invert: "Sensor invertido (on = fechada)",
     left: "Esquerda (ex.: 27.6% ou calc(100% - 72.4%))",
     top: "Topo (ex.: 16.2%)",
@@ -417,6 +544,7 @@ ${icon ? `<ha-icon class="ico" icon="${esc(icon)}"></ha-icon>` : ""}`;
           : []),
         { name: "entity", required: true, selector: { select: { mode: "dropdown", options: entities } } },
         { name: "name", selector: { text: {} } },
+        MW_TITLE_FIELD,
         { name: "invert", selector: { boolean: {} } },
         {
           name: "", type: "expandable", title: "Geometria na planta", schema: [
@@ -564,13 +692,19 @@ ${icon ? `<ha-icon class="ico" icon="${esc(icon)}"></ha-icon>` : ""}`;
     }
   }
 
+  mwRegisterElement({
+    type: "custom:mw-door-window-element",
+    name: "Porta / Janela",
+    description: "MW · porta ou janela na planta",
+  });
+
   if (!customElements.get("mw-door-window-element")) {
     customElements.define("mw-door-window-element", MwDoorWindowElement);
     customElements.define("mw-door-window-element-editor", MwDoorWindowElementEditor);
   }
 
   console.info(
-    "%c MW-DOOR-WINDOW-ELEMENT %c 0.2.0 ",
+    "%c MW-DOOR-WINDOW-ELEMENT %c 0.3.0 ",
     "color:#0b1021;background:#7fff00;font-weight:700",
     "color:#7fff00;background:#0b1021"
   );
